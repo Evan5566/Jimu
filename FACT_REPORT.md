@@ -11,7 +11,8 @@
 - 包名：`com.jimu.app`。
 - 当前主模块：`app`。
 - 当前稳定分支：`main`。
-- 本轮本地备份恢复功能由 `codex/data-backup-restore-mvp` 分支开发，基线提交为 `20ff4c3`。
+- 本地 JSON 备份恢复已合并。当前开发由 Codex 负责，入口为 [AGENTS.md](AGENTS.md)。
+- 产品方向已调整为自用优先的个人 AI 助理。现有语音使用系统识别和本地规则，尚未接入大模型 API、AI 工具调用、长期记忆或主动规划。没有多端同步或配套硬件依赖。
 
 ### R9 备份恢复
 
@@ -139,6 +140,8 @@
 - `ACCESS_NETWORK_STATE`：用于语音识别前联网预检。
 - `POST_NOTIFICATIONS`：用于 Android 13+ 待办提醒通知。
 - `SCHEDULE_EXACT_ALARM`：用于优先安排精确待办提醒。
+- `RECEIVE_BOOT_COMPLETED`：用于重启后重排提醒。
+- 系统备份配置为 `android:allowBackup="true"`，规则仍为模板。系统备份与手动导出 JSON 是两条独立路径。
 
 当前已移除：
 
@@ -202,7 +205,7 @@ F:\jimuapp\app\build\outputs\apk\debug\app-debug.apk
 
 ## 8. 文档查阅建议
 
-- 看长期规则和开发约束：`CLAUDE.md`。
+- 看长期规则和开发约束：[AGENTS.md](AGENTS.md)。
 - 看当前产品路线：`AI_PLAN.md`。
 - 看当前事实快照：本文件。
 - 看发布前任务：`RELEASE_PLAN.md`。
