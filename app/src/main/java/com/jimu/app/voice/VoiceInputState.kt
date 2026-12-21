@@ -26,10 +26,21 @@ sealed interface VoiceInputState {
 
     data object Processing : VoiceInputState
 
+    data class TaskInput(
+        val transcript: String,
+        val message: String? = null
+    ) : VoiceInputState
+
     data class TaskReview(
         val transcript: String,
-        val taskDrafts: List<TaskDraft>
+        val taskDrafts: List<TaskDraft>,
+        val revision: Long,
+        val saved: List<TaskCreationResult.Saved> = emptyList(),
+        val error: String? = null
     ) : VoiceInputState
+
+    data object TaskSaving : VoiceInputState
+    data class TaskResult(val saved: List<TaskCreationResult.Saved>) : VoiceInputState
 
     data class HabitReview(
         val transcript: String,

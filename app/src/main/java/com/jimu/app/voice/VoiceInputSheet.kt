@@ -1,11 +1,14 @@
 package com.jimu.app.voice
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,23 +28,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+
+data class TaskInputActions(
+    val editTranscript: (String) -> Unit,
+    val parseTranscript: () -> Unit,
+    val startManualDraft: () -> Unit,
+    val editDraft: (Int, TaskDraft) -> Unit,
+    val confirmTasks: (Long) -> Unit
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,11 +61,15 @@ fun VoiceInputSheet(
     onStopRecording: () -> Unit,
     onCancelRecording: () -> Unit,
     onRetry: () -> Unit,
-    onConfirmAddTasks: (List<TaskDraft>) -> Unit,
+    taskActions: TaskInputActions,
     onConfirmAddHabit: (String, String) -> Unit,
     onConfirmAddGoal: (String) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val saving by rememberUpdatedState(state == VoiceInputState.TaskSaving)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || !saving }
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -66,6 +78,8 @@ fun VoiceInputSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .padding(bottom = 20.dp)
         ) {
@@ -97,12 +111,16 @@ fun VoiceInputSheet(
 
                 Column {
                     Text(
-                        text = "语音新增${target.label}",
+                        text = when {
+                            state is VoiceInputState.TaskResult -> "已保存 ${state.saved.size} 条待办"
+                            target == VoiceInputTarget.TASK -> "新增待办"
+                            else -> "语音新增${target.label}"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = targetSubtitle(target),
+                        text = if (state is VoiceInputState.TaskResult) "可在「待办 · 全部」中查看" else targetSubtitle(target),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -114,6 +132,7 @@ fun VoiceInputSheet(
             when (state) {
                 VoiceInputState.Idle -> IdleContent(
                     target = target,
+                    onType = { taskActions.editTranscript("") },
                     onStartRecording = onStartRecording
                 )
 
@@ -133,13 +152,12 @@ fun VoiceInputSheet(
                     LoadingCard("正在整理识别结果...", "马上就好")
                 }
 
-                is VoiceInputState.TaskReview -> {
-                    TaskReviewContent(
-                        transcript = state.transcript,
-                        taskDrafts = state.taskDrafts,
-                        onRetry = onRetry,
-                        onConfirmAdd = onConfirmAddTasks
-                    )
+                is VoiceInputState.TaskInput -> TaskTextInput(state, taskActions, onRetry)
+                is VoiceInputState.TaskReview -> TaskReviewContent(state, taskActions, onRetry, onDismiss)
+                VoiceInputState.TaskSaving -> LoadingCard("正在保存", "请稍候")
+                is VoiceInputState.TaskResult -> {
+                    SavedTaskList(state.saved)
+                    Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("完成") }
                 }
 
                 is VoiceInputState.HabitReview -> {
@@ -174,6 +192,7 @@ fun VoiceInputSheet(
 @Composable
 private fun IdleContent(
     target: VoiceInputTarget,
+    onType: () -> Unit,
     onStartRecording: () -> Unit
 ) {
     Surface(
@@ -224,6 +243,18 @@ private fun IdleContent(
                 )
                 Text("开始识别", modifier = Modifier.padding(start = 8.dp))
             }
+            if (target == VoiceInputTarget.TASK) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(onClick = onType, modifier = Modifier.fillMaxWidth()) {
+                    Text("输入文字")
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                "语音由系统识别，部分设备需要联网",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -322,94 +353,6 @@ private fun LoadingCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
-    }
-}
-
-@Composable
-private fun TaskReviewContent(
-    transcript: String,
-    taskDrafts: List<TaskDraft>,
-    onRetry: () -> Unit,
-    onConfirmAdd: (List<TaskDraft>) -> Unit
-) {
-    val editableDrafts = remember { mutableStateListOf<TaskDraft>() }
-
-    LaunchedEffect(taskDrafts) {
-        editableDrafts.clear()
-        editableDrafts.addAll(taskDrafts)
-    }
-
-    SectionLabel("识别文本")
-    Spacer(modifier = Modifier.height(10.dp))
-    TranscriptCard(transcript)
-
-    Spacer(modifier = Modifier.height(18.dp))
-
-    SectionLabel("确认待办")
-    Spacer(modifier = Modifier.height(10.dp))
-
-    editableDrafts.forEachIndexed { index, task ->
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "待办 ${index + 1}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = task.title,
-                    onValueChange = { newTitle ->
-                        editableDrafts[index] = task.copy(title = newTitle)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("标题") }
-                )
-
-                task.dueDateMillis?.let { due ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "时间：${formatDueDate(due)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        OutlinedButton(
-            onClick = onRetry,
-            modifier = Modifier.weight(1f)
-        ) {
-            Text("重新识别")
-        }
-
-        Button(
-            onClick = { onConfirmAdd(editableDrafts.toList()) },
-            modifier = Modifier.weight(1f),
-            enabled = editableDrafts.isNotEmpty()
-        ) {
-            Text("添加待办")
         }
     }
 }
@@ -616,7 +559,7 @@ private fun ErrorContent(
 
 private fun targetSubtitle(target: VoiceInputTarget): String {
     return when (target) {
-        VoiceInputTarget.TASK -> "把想到的事整理成待办"
+        VoiceInputTarget.TASK -> "说话或打字，确认后才会保存"
         VoiceInputTarget.HABIT -> "把想坚持的内容整理成习惯"
         VoiceInputTarget.GOAL -> "把想完成的方向整理成目标"
     }
@@ -624,13 +567,8 @@ private fun targetSubtitle(target: VoiceInputTarget): String {
 
 private fun targetExample(target: VoiceInputTarget): String {
     return when (target) {
-        VoiceInputTarget.TASK -> "例如：明天下午三点开会，晚上交报告。"
+        VoiceInputTarget.TASK -> "例如，明晚八点提醒我做稳定性测试"
         VoiceInputTarget.HABIT -> "例如：每天喝水，晚上背单词。"
         VoiceInputTarget.GOAL -> "例如：这个月读完 2 本专业书。"
     }
-}
-
-private fun formatDueDate(timeMillis: Long): String {
-    val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-    return formatter.format(Date(timeMillis))
 }

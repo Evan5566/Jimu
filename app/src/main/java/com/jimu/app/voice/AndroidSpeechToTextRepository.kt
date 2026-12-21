@@ -15,8 +15,6 @@ class AndroidSpeechToTextRepository(
 ) : SpeechToTextRepository {
 
     private var speechRecognizer: SpeechRecognizer? = null
-    private var latestPartialText: String = ""
-    private var finalDelivered = false
 
     override fun startListening(
         onReady: () -> Unit,
@@ -35,8 +33,8 @@ class AndroidSpeechToTextRepository(
 
         release()
 
-        latestPartialText = ""
-        finalDelivered = false
+        var latestPartialText = ""
+        var finalDelivered = false
 
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
@@ -54,13 +52,10 @@ class AndroidSpeechToTextRepository(
                 override fun onEndOfSpeech() = Unit
 
                 override fun onError(error: Int) {
-                    if (!finalDelivered && latestPartialText.isNotBlank()) {
-                        finalDelivered = true
-                        onFinalResult(latestPartialText.trim())
-                        return
-                    }
-
-                    onError(errorMessage(error))
+                    if (finalDelivered) return
+                    finalDelivered = true
+                    if (latestPartialText.isNotBlank()) onFinalResult(latestPartialText.trim())
+                    else onError(errorMessage(error))
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -78,6 +73,7 @@ class AndroidSpeechToTextRepository(
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (finalDelivered) return
                     val partial = extractBestResult(partialResults)
                     if (partial.isNotBlank()) {
                         latestPartialText = partial.trim()
@@ -104,8 +100,6 @@ class AndroidSpeechToTextRepository(
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
-        latestPartialText = ""
-        finalDelivered = false
     }
 
     private fun buildRecognizerIntent(): Intent {

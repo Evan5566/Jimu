@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.jimu.app.data.local.entity.TaskEntity
 import com.jimu.app.data.repository.TaskRepository
 import com.jimu.app.reminder.TaskReminderScheduler
-import com.jimu.app.voice.MockTaskParseRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -150,35 +149,6 @@ class TasksViewModel(
                 )
             }
             closeAddDialog()
-        }
-    }
-
-    fun addTaskByVoice(recognizedText: String) {
-        viewModelScope.launch {
-            val parser = MockTaskParseRepository()
-            val drafts = parser.parseTasks(recognizedText)
-
-            if (drafts.isEmpty()) {
-                repository.addTask(recognizedText)?.let {
-                    taskReminderScheduler.schedule(
-                        task = it,
-                        mayRequestExactAlarmPermission = true
-                    )
-                }
-                return@launch
-            }
-
-            drafts.forEach { draft ->
-                repository.addTask(
-                    title = draft.title,
-                    dueDate = draft.dueDateMillis
-                )?.let {
-                    taskReminderScheduler.schedule(
-                        task = it,
-                        mayRequestExactAlarmPermission = true
-                    )
-                }
-            }
         }
     }
 

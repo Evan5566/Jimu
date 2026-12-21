@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +56,8 @@ import com.jimu.app.viewmodel.VoiceInputViewModel
 import com.jimu.app.viewmodel.VoiceInputViewModelFactory
 import com.jimu.app.voice.AndroidSpeechToTextRepository
 import com.jimu.app.voice.MockTaskParseRepository
+import com.jimu.app.voice.TaskInputActions
+import com.jimu.app.voice.VoiceInputState
 import com.jimu.app.voice.VoiceInputSheet
 import com.jimu.app.voice.VoiceInputTarget
 
@@ -79,9 +82,10 @@ fun HomeScreen(
     val voiceViewModel: VoiceInputViewModel = viewModel(
         factory = VoiceInputViewModelFactory(
             taskRepository = app.taskRepository,
+            reminders = app.taskReminderScheduler,
             habitRepository = app.habitRepository,
             goalRepository = app.goalRepository,
-            speechToTextRepository = AndroidSpeechToTextRepository(context),
+            speechToTextRepository = AndroidSpeechToTextRepository(app),
             taskParseRepository = MockTaskParseRepository()
         )
     )
@@ -99,18 +103,19 @@ fun HomeScreen(
     val voiceState by voiceViewModel.state.collectAsState()
 
     var visible by remember { mutableStateOf(false) }
-    var showVoiceSheet by remember { mutableStateOf(false) }
+    var showVoiceSheet by rememberSaveable { mutableStateOf(false) }
     var showVoiceTargetMenu by remember { mutableStateOf(false) }
-    var selectedVoiceTarget by remember { mutableStateOf(VoiceInputTarget.TASK) }
+    var selectedVoiceTarget by rememberSaveable { mutableStateOf(VoiceInputTarget.TASK) }
     val scrollState = rememberScrollState()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        if (!showVoiceSheet) return@rememberLauncherForActivityResult
         if (granted) {
             voiceViewModel.startListening(selectedVoiceTarget)
         } else {
-            voiceViewModel.setError("未授予录音权限")
+            voiceViewModel.setError("未授予录音权限", selectedVoiceTarget)
         }
     }
 
@@ -295,8 +300,10 @@ fun HomeScreen(
                 target = selectedVoiceTarget,
                 state = voiceState,
                 onDismiss = {
-                    showVoiceSheet = false
-                    voiceViewModel.reset()
+                    if (voiceViewModel.state.value != VoiceInputState.TaskSaving) {
+                        showVoiceSheet = false
+                        voiceViewModel.reset()
+                    }
                 },
                 onStartRecording = {
                     startRecordingWithPermission()
@@ -310,11 +317,13 @@ fun HomeScreen(
                 onRetry = {
                     startRecordingWithPermission()
                 },
-                onConfirmAddTasks = { editedDrafts ->
-                    voiceViewModel.addAllTasks(editedDrafts) {
-                        showVoiceSheet = false
-                    }
-                },
+                taskActions = TaskInputActions(
+                    editTranscript = voiceViewModel::editTranscript,
+                    parseTranscript = voiceViewModel::parseTranscript,
+                    startManualDraft = voiceViewModel::startManualDraft,
+                    editDraft = voiceViewModel::editDraft,
+                    confirmTasks = voiceViewModel::confirmTasks
+                ),
                 onConfirmAddHabit = { title, description ->
                     voiceViewModel.addHabit(title, description) {
                         showVoiceSheet = false

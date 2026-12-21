@@ -1,281 +1,146 @@
 package com.jimu.app.voice
 
-import kotlinx.coroutines.delay
+import java.time.Clock
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.temporal.TemporalAdjusters
 
-class MockTaskParseRepository : TaskParseRepository {
+/** 本地待办规则。保留原文由上层核对，时间不完整时不自动安排默认闹钟。 */
+class MockTaskParseRepository(private val clock: Clock = Clock.systemDefaultZone()) : TaskParseRepository {
+    private val separators = Regex("[，,。；;！!？?\\n]+|然后|顺便|并且|以及")
+    private val contextOnly = Regex("昨天|昨晚|前天|已经|刚刚|刚才|解决了|完成了|尽量|希望|偏好|习惯是")
+    private val number = "[零〇一二两三四五六七八九十\\d]+"
+    private val relative = Regex("($number)\\s*个?(小时|分钟|天)后")
+    private val dateToken = Regex("大后天|后天|今天|今日|今[早晚]|明天|明[早晚]|[本下这]?周[一二三四五六日天末]")
+    private val period = Regex("明晚|今晚|今早|明早|上午|中午|下午|晚上|早上|早晨|凌晨")
+    private val timeToken = Regex("($number)\\s*(?:[:：](\\d+)|点(?:钟|整|半|一刻|三刻|($number)分|([0-9]{2})(?![0-9]))?)")
+    private val prefix = Regex("^(?:嗯+|啊+|呃+|那个|这个|就是|我想要|我想|我准备|我打算|我要去|我要|请帮我|帮我|记得|提醒我)\\s*")
 
     override suspend fun parseTasks(text: String): List<TaskDraft> {
-        delay(200)
-
-        val normalized = text.trim()
-        if (normalized.isBlank()) return emptyList()
-
-        val parts = splitSentences(normalized)
-        return parts.mapNotNull { sentence ->
-            parseSingleSentence(sentence)
+        val now = ZonedDateTime.now(clock)
+        val parts = text.split(separators).map(String::trim).filter(String::isNotEmpty)
+        val mixed = parts.any(contextOnly::containsMatchIn)
+        val drafts = mutableListOf<TaskDraft>()
+        for (part in parts) {
+            if (contextOnly.containsMatchIn(part)) {
+                if ("提醒我" in part) return emptyList()
+                continue
+            }
+            // 与事实或偏好同说时，只保留边界清楚的指令。
+            if (mixed && "提醒我" !in part) continue
+            val dates = dateToken.findAll(part).toList()
+            val times = timeToken.findAll(part).toList()
+            val offsets = relative.findAll(part).toList()
+            if (times.size > 1 || dates.size + offsets.size > 1) return emptyList()
+            val date = dates.singleOrNull()?.value
+            val time = times.singleOrNull()
+            val offset = offsets.singleOrNull()
+            val title = cleanTitle(part)
+            if (title.isBlank()) return emptyList()
+            drafts += draftFor(title, part, now, date, time, offset)
         }
+        return drafts
     }
 
-    private fun splitSentences(text: String): List<String> {
-        return text
-            .replace("，然后", "，")
-            .replace("然后", "，")
-            .replace("顺便", "，")
-            .replace("并且", "，")
-            .replace("以及", "，")
-            .replace(",", "，")
-            .split("，")
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-    }
-
-    private fun parseSingleSentence(raw: String): TaskDraft? {
-        val now = LocalDateTime.now()
-        val zoneId = ZoneId.systemDefault()
-
-        val parsedDate = parseDate(raw, now.toLocalDate())
-        val parsedTime = parseTime(raw)
-        val relativeDateTime = parseRelativeDateTime(raw, now)
-
-        val title = cleanTitle(raw)
-        if (title.isBlank()) return null
-
-        val dueDateMillis = when {
-            relativeDateTime != null -> {
-                relativeDateTime.atZone(zoneId).toInstant().toEpochMilli()
+    private fun draftFor(
+        title: String,
+        text: String,
+        now: ZonedDateTime,
+        day: String?,
+        time: MatchResult?,
+        offset: MatchResult?
+    ): TaskDraft {
+        val invalid = TaskDraft(title, timeIssue = TaskTimeIssue.INVALID)
+        val incomplete = TaskDraft(title, timeIssue = TaskTimeIssue.INCOMPLETE)
+        val today = now.toLocalDate()
+        var date = day?.let { resolveDay(it, today) }
+        if (offset != null) {
+            val count = parseNumber(offset.groupValues[1])?.takeIf { it > 0 }?.toLong() ?: return invalid
+            val unit = offset.groupValues[2]
+            if (unit != "天") {
+                if (time != null || period.containsMatchIn(text)) return invalid
+                val minutes = if (unit == "小时") count * 60 else count
+                return TaskDraft(title, now.plusMinutes(minutes).toInstant().toEpochMilli())
             }
-
-            parsedDate != null && parsedTime != null -> {
-                LocalDateTime.of(parsedDate, parsedTime)
-                    .atZone(zoneId)
-                    .toInstant()
-                    .toEpochMilli()
-            }
-
-            parsedDate != null -> {
-                LocalDateTime.of(parsedDate, defaultTimeBySentence(raw))
-                    .atZone(zoneId)
-                    .toInstant()
-                    .toEpochMilli()
-            }
-
-            else -> null
+            date = today.plusDays(count)
+        }
+        val periods = period.findAll(text).toList()
+        if (periods.size > 1) return invalid
+        val partOfDay = periods.singleOrNull()?.value
+        if (time == null) {
+            return if (date != null || partOfDay != null || "提醒" in text) incomplete else TaskDraft(title)
         }
 
+        val rawHour = parseNumber(time.groupValues[1])?.takeIf { it in 0..23 } ?: return invalid
+        val minuteText = time.groupValues.drop(2).firstOrNull { it.isNotEmpty() }
+        val minute = when {
+            time.value.endsWith("半") -> 30
+            time.value.endsWith("一刻") -> 15
+            time.value.endsWith("三刻") -> 45
+            minuteText == null -> 0
+            else -> parseNumber(minuteText)?.takeIf { it in 0..59 } ?: return invalid
+        }
+        // “明晚十二点”可能指跨日零点，交给用户明确日期，不能当作中午。
+        when (partOfDay) {
+            "明晚", "今晚", "晚上" -> if (rawHour == 0 || rawHour == 12) return invalid
+            "明早", "今早", "早上", "早晨", "上午", "凌晨" -> if (rawHour > 12) return invalid
+        }
+        val hour = when (partOfDay) {
+            "下午", "晚上", "今晚", "明晚" -> if (rawHour in 1..11) rawHour + 12 else rawHour
+            "中午" -> if (rawHour in 1..10) rawHour + 12 else rawHour
+            "凌晨" -> if (rawHour == 12) 0 else rawHour
+            else -> rawHour
+        }
+        if (date == null) return incomplete
+        val local = date.atTime(LocalTime.of(hour, minute))
+        if (now.zone.rules.getValidOffsets(local).size != 1) return invalid
+        val ambiguous = partOfDay == null && rawHour in 1..11 && time.groupValues[2].isEmpty()
         return TaskDraft(
-            title = title,
-            dueDateMillis = dueDateMillis
+            title,
+            local.atZone(now.zone).toInstant().toEpochMilli(),
+            if (ambiguous) TaskTimeIssue.AMBIGUOUS else null
         )
     }
 
-    private fun parseRelativeDateTime(text: String, now: LocalDateTime): LocalDateTime? {
-        val hourLater = Regex("([一二两三四五六七八九十\\d]+)\\s*个?小时后").find(text)
-        if (hourLater != null) {
-            val hours = chineseOrDigitToInt(hourLater.groupValues[1])
-            if (hours != null && hours > 0) {
-                return now.plusHours(hours.toLong())
+    private fun resolveDay(word: String, today: LocalDate): LocalDate = when (word) {
+        "今天", "今日", "今晚", "今早" -> today
+        "明天", "明早", "明晚" -> today.plusDays(1)
+        "后天" -> today.plusDays(2)
+        "大后天" -> today.plusDays(3)
+        else -> {
+            val day = when (word.last()) {
+                '末' -> DayOfWeek.SATURDAY
+                '天', '日' -> DayOfWeek.SUNDAY
+                else -> DayOfWeek.of("一二三四五六".indexOf(word.last()) + 1)
             }
-        }
-
-        val dayLater = Regex("([一二两三四五六七八九十\\d]+)\\s*天后").find(text)
-        if (dayLater != null) {
-            val days = chineseOrDigitToInt(dayLater.groupValues[1])
-            if (days != null && days > 0) {
-                return now.plusDays(days.toLong()).withHour(defaultTimeBySentence(text).hour)
-                    .withMinute(defaultTimeBySentence(text).minute)
+            when (word.first()) {
+                '下' -> today.with(day).plusWeeks(1)
+                '本', '这' -> today.with(day)
+                else -> today.with(TemporalAdjusters.nextOrSame(day))
             }
-        }
-
-        return null
-    }
-
-    private fun parseDate(text: String, today: LocalDate): LocalDate? {
-        return when {
-            text.contains("今天") || text.contains("今日") || text.contains("今晚") || text.contains("今早") || text.contains("今天晚上") -> today
-            text.contains("明天") || text.contains("明早") || text.contains("明晚") || text.contains("明天下午") || text.contains("明天上午") -> today.plusDays(1)
-            text.contains("后天") -> today.plusDays(2)
-            text.contains("大后天") -> today.plusDays(3)
-            text.contains("本周一") -> thisWeek(today, DayOfWeek.MONDAY)
-            text.contains("本周二") -> thisWeek(today, DayOfWeek.TUESDAY)
-            text.contains("本周三") -> thisWeek(today, DayOfWeek.WEDNESDAY)
-            text.contains("本周四") -> thisWeek(today, DayOfWeek.THURSDAY)
-            text.contains("本周五") -> thisWeek(today, DayOfWeek.FRIDAY)
-            text.contains("本周六") -> thisWeek(today, DayOfWeek.SATURDAY)
-            text.contains("本周日") || text.contains("本周天") -> thisWeek(today, DayOfWeek.SUNDAY)
-            text.contains("下周一") -> nextWeek(today, DayOfWeek.MONDAY)
-            text.contains("下周二") -> nextWeek(today, DayOfWeek.TUESDAY)
-            text.contains("下周三") -> nextWeek(today, DayOfWeek.WEDNESDAY)
-            text.contains("下周四") -> nextWeek(today, DayOfWeek.THURSDAY)
-            text.contains("下周五") -> nextWeek(today, DayOfWeek.FRIDAY)
-            text.contains("下周六") -> nextWeek(today, DayOfWeek.SATURDAY)
-            text.contains("下周日") || text.contains("下周天") -> nextWeek(today, DayOfWeek.SUNDAY)
-            text.contains("周一") -> nextOrSame(today, DayOfWeek.MONDAY)
-            text.contains("周二") -> nextOrSame(today, DayOfWeek.TUESDAY)
-            text.contains("周三") -> nextOrSame(today, DayOfWeek.WEDNESDAY)
-            text.contains("周四") -> nextOrSame(today, DayOfWeek.THURSDAY)
-            text.contains("周五") -> nextOrSame(today, DayOfWeek.FRIDAY)
-            text.contains("周六") -> nextOrSame(today, DayOfWeek.SATURDAY)
-            text.contains("周日") || text.contains("周天") -> nextOrSame(today, DayOfWeek.SUNDAY)
-            text.contains("周末") -> nextWeekend(today)
-            else -> null
-        }
-    }
-
-    private fun parseTime(text: String): LocalTime? {
-        val colonRegex = Regex("(上午|中午|下午|晚上|今晚|早上|早晨|凌晨)?\\s*(\\d{1,2})[:：](\\d{1,2})")
-        val colonMatch = colonRegex.find(text)
-        if (colonMatch != null) {
-            val period = colonMatch.groupValues[1]
-            val hourRaw = colonMatch.groupValues[2].toIntOrNull()
-            val minuteRaw = colonMatch.groupValues[3].toIntOrNull()
-            if (hourRaw != null && minuteRaw != null) {
-                val hour = adjustHourByPeriod(hourRaw, period)
-                return safeTime(hour, minuteRaw)
-            }
-        }
-
-        val halfRegex = Regex("(上午|中午|下午|晚上|今晚|早上|早晨|凌晨)?\\s*([一二两三四五六七八九十\\d]{1,3})\\s*点半")
-        val halfMatch = halfRegex.find(text)
-        if (halfMatch != null) {
-            val period = halfMatch.groupValues[1]
-            val hourRaw = chineseOrDigitToInt(halfMatch.groupValues[2])
-            if (hourRaw != null) {
-                val hour = adjustHourByPeriod(hourRaw, period)
-                return safeTime(hour, 30)
-            }
-        }
-
-        val hourRegex = Regex("(上午|中午|下午|晚上|今晚|早上|早晨|凌晨)?\\s*([一二两三四五六七八九十\\d]{1,3})\\s*点")
-        val hourMatch = hourRegex.find(text)
-        if (hourMatch != null) {
-            val period = hourMatch.groupValues[1]
-            val hourRaw = chineseOrDigitToInt(hourMatch.groupValues[2])
-            if (hourRaw != null) {
-                val hour = adjustHourByPeriod(hourRaw, period)
-                return safeTime(hour, 0)
-            }
-        }
-
-        return null
-    }
-
-    private fun adjustHourByPeriod(hourRaw: Int, period: String): Int {
-        val hour = hourRaw.coerceIn(0, 23)
-        return when (period) {
-            "下午", "晚上", "今晚" -> if (hour in 1..11) hour + 12 else hour
-            "中午" -> if (hour in 1..10) hour + 12 else hour
-            "凌晨" -> if (hour == 12) 0 else hour
-            else -> hour
-        }
-    }
-
-    private fun safeTime(hour: Int, minute: Int): LocalTime? {
-        return try {
-            LocalTime.of(hour, minute.coerceIn(0, 59))
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun defaultTimeBySentence(text: String): LocalTime {
-        return when {
-            text.contains("今早") || text.contains("明早") || text.contains("早上") || text.contains("早晨") -> LocalTime.of(8, 0)
-            text.contains("中午") -> LocalTime.of(12, 0)
-            text.contains("下午") -> LocalTime.of(15, 0)
-            text.contains("晚上") || text.contains("今晚") || text.contains("明晚") -> LocalTime.of(19, 0)
-            text.contains("周末") -> LocalTime.of(10, 0)
-            else -> LocalTime.of(9, 0)
         }
     }
 
     private fun cleanTitle(text: String): String {
-        return text
-            .replace(
-                Regex(
-                    "今天|今日|明天|后天|大后天|今晚|今早|明早|明晚|本周一|本周二|本周三|本周四|本周五|本周六|本周日|本周天|下周一|下周二|下周三|下周四|下周五|下周六|下周日|下周天|周一|周二|周三|周四|周五|周六|周日|周天|周末"
-                ),
-                ""
-            )
-            .replace(Regex("^(嗯+|啊+|呃+|那个|这个|就是)+"), "")
-            .replace(Regex("^(我想|我想要|我准备|我打算|我要|我要去|准备|要)+"), "")
-            .replace(Regex("^(然后|顺便|先)+"), "")
-            .replace(Regex("上午|中午|下午|晚上|早上|早晨|凌晨"), "")
-            .replace(Regex("([一二两三四五六七八九十\\d]+)\\s*个?小时后"), "")
-            .replace(Regex("([一二两三四五六七八九十\\d]+)\\s*天后"), "")
-            .replace(Regex("\\d{1,2}[:：]\\d{1,2}"), "")
-            .replace(Regex("([一二两三四五六七八九十\\d]{1,3})\\s*点半"), "")
-            .replace(Regex("([一二两三四五六七八九十\\d]{1,3})\\s*点"), "")
-            .replace("提醒我", "")
-            .replace("安排", "")
-            .replace("一下", "")
-            .replace("要", "")
-            .replace("记得", "")
-            .replace(Regex("\\s+"), "")
-            .trim()
+        var title = text.replace(relative, "").replace(dateToken, "")
+            .replace(period, "").replace(timeToken, "").trim()
+        while (prefix.containsMatchIn(title)) title = title.replaceFirst(prefix, "")
+        return title.trim()
     }
 
-    private fun chineseOrDigitToInt(value: String): Int? {
-        val clean = value.trim()
-        clean.toIntOrNull()?.let { return it }
-
-        return when (clean) {
-            "一" -> 1
-            "二", "两" -> 2
-            "三" -> 3
-            "四" -> 4
-            "五" -> 5
-            "六" -> 6
-            "七" -> 7
-            "八" -> 8
-            "九" -> 9
-            "十" -> 10
-            "十一" -> 11
-            "十二" -> 12
-            "十三" -> 13
-            "十四" -> 14
-            "十五" -> 15
-            "十六" -> 16
-            "十七" -> 17
-            "十八" -> 18
-            "十九" -> 19
-            "二十" -> 20
-            "二十一" -> 21
-            "二十二" -> 22
-            "二十三" -> 23
-            else -> null
+    private fun parseNumber(value: String): Int? {
+        value.toIntOrNull()?.let { return it }
+        val normalized = value.replace('两', '二').replace('〇', '零')
+        fun digit(c: Char) = "零一二三四五六七八九".indexOf(c).takeIf { it >= 0 }
+        if ('十' !in normalized) {
+            return normalized.map { digit(it) ?: return null }.joinToString("").toIntOrNull()
         }
-    }
-
-    private fun nextOrSame(today: LocalDate, target: DayOfWeek): LocalDate {
-        var date = today
-        repeat(7) {
-            if (date.dayOfWeek == target) return date
-            date = date.plusDays(1)
-        }
-        return date
-    }
-
-    private fun thisWeek(today: LocalDate, target: DayOfWeek): LocalDate {
-        val start = today.minusDays((today.dayOfWeek.value - DayOfWeek.MONDAY.value).toLong())
-        return start.plusDays((target.value - DayOfWeek.MONDAY.value).toLong())
-    }
-
-    private fun nextWeek(today: LocalDate, target: DayOfWeek): LocalDate {
-        val thisWeekTarget = thisWeek(today, target)
-        return if (thisWeekTarget.isAfter(today)) {
-            thisWeekTarget.plusWeeks(1)
-        } else {
-            thisWeekTarget.plusWeeks(1)
-        }
-    }
-
-    private fun nextWeekend(today: LocalDate): LocalDate {
-        val saturday = nextOrSame(today, DayOfWeek.SATURDAY)
-        return saturday
+        val parts = normalized.split('十')
+        if (parts.size != 2 || parts.any { it.length > 1 }) return null
+        val tens = if (parts[0].isEmpty()) 1 else digit(parts[0].first()) ?: return null
+        val units = if (parts[1].isEmpty()) 0 else digit(parts[1].first()) ?: return null
+        return tens * 10 + units
     }
 }
