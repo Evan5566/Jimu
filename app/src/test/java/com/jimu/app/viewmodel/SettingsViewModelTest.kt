@@ -124,6 +124,23 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun readFailureShowsErrorWithoutDecoding() = runTest(dispatcher) {
+        var decodeCalled = false
+        val viewModel = createViewModel(
+            decode = {
+                decodeCalled = true
+                readyPreview()
+            }
+        )
+
+        viewModel.onImportFileRead(BackupFileReadResult.ReadFailed("provider failed"))
+        advanceUntilIdle()
+
+        assertEquals(SettingsUiState.Error("provider failed"), viewModel.uiState.value)
+        assertEquals(false, decodeCalled)
+    }
+
+    @Test
     fun cancelledImportPickerReturnsToIdleWithoutMessage() = runTest(dispatcher) {
         val viewModel = createViewModel()
         viewModel.onImportPickerOpened()
@@ -152,6 +169,54 @@ class SettingsViewModelTest {
         viewModel.onPreImportBackupLocationCancelled()
 
         assertEquals(SettingsUiState.Idle, viewModel.uiState.value)
+        assertEquals(false, restoreCalled)
+    }
+
+    @Test
+    fun invalidImportCannotPrepareBackupOrRestore() = runTest(dispatcher) {
+        var exportCalled = false
+        var restoreCalled = false
+        val viewModel = createViewModel(
+            exportJson = {
+                exportCalled = true
+                "{}"
+            },
+            decode = { BackupImportPreviewResult.ValidationFailed("invalid relation") },
+            restore = {
+                restoreCalled = true
+                restoreSuccess()
+            }
+        )
+
+        viewModel.onImportFileRead(BackupFileReadResult.Success("json"))
+        advanceUntilIdle()
+        viewModel.confirmRestore()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is SettingsUiState.Error)
+        assertEquals(false, exportCalled)
+        assertEquals(false, restoreCalled)
+    }
+
+    @Test
+    fun preImportBackupGenerationFailureDoesNotRestoreDatabase() = runTest(dispatcher) {
+        var restoreCalled = false
+        val ready = readyPreview()
+        val viewModel = createViewModel(
+            exportJson = { error("backup generation failed") },
+            decode = { ready },
+            restore = {
+                restoreCalled = true
+                restoreSuccess()
+            }
+        )
+        viewModel.onImportFileRead(BackupFileReadResult.Success("json"))
+        advanceUntilIdle()
+
+        viewModel.confirmRestore()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is SettingsUiState.Error)
         assertEquals(false, restoreCalled)
     }
 
@@ -203,6 +268,54 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is SettingsUiState.PartialSuccess)
+    }
+
+    @Test
+    fun restoreFailureDoesNotRebuildReminders() = runTest(dispatcher) {
+        var rebuildCalled = false
+        val ready = readyPreview()
+        val viewModel = createViewModel(
+            decode = { ready },
+            restore = { RestoreDatabaseResult.RestoreFailed("restore failed") },
+            rebuild = {
+                rebuildCalled = true
+                ReminderRebuildResult.Success
+            }
+        )
+        viewModel.onImportFileRead(BackupFileReadResult.Success("json"))
+        advanceUntilIdle()
+        viewModel.confirmRestore()
+        advanceUntilIdle()
+        viewModel.onPreImportBackupLocationSelected()
+        viewModel.onPreImportBackupWritten(BackupFileWriteResult.Success)
+        advanceUntilIdle()
+
+        assertEquals(SettingsUiState.Error("restore failed"), viewModel.uiState.value)
+        assertEquals(false, rebuildCalled)
+    }
+
+    @Test
+    fun successfulRestoreRebuildsRemindersUsingOldTaskIds() = runTest(dispatcher) {
+        var rebuiltIds: List<Long>? = null
+        val ready = readyPreview()
+        val viewModel = createViewModel(
+            decode = { ready },
+            restore = { restoreSuccess() },
+            rebuild = { oldTaskIds ->
+                rebuiltIds = oldTaskIds
+                ReminderRebuildResult.Success
+            }
+        )
+        viewModel.onImportFileRead(BackupFileReadResult.Success("json"))
+        advanceUntilIdle()
+        viewModel.confirmRestore()
+        advanceUntilIdle()
+        viewModel.onPreImportBackupLocationSelected()
+        viewModel.onPreImportBackupWritten(BackupFileWriteResult.Success)
+        advanceUntilIdle()
+
+        assertEquals(listOf(1L), rebuiltIds)
+        assertTrue(viewModel.uiState.value is SettingsUiState.Success)
     }
 
     private fun createViewModel(

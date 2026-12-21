@@ -81,7 +81,7 @@ class ReviewViewModel(
         ?: MutableStateFlow(DailyDigestUiModel.empty(targetReviewDate))
 
     init {
-        loadReview()
+        observeReview()
     }
 
     fun onSummaryChange(value: String) {
@@ -134,13 +134,15 @@ class ReviewViewModel(
         }
     }
 
-    private fun loadReview() {
+    private fun observeReview() {
         viewModelScope.launch {
-            val review = reviewRepository.getReviewByDate(targetReviewDate)
-            _uiState.value = ReviewFormUiState.fromReview(
-                reviewDate = targetReviewDate,
-                review = review
-            )
+            reviewRepository.observeReviewByDate(targetReviewDate)
+                .collect { review ->
+                    _uiState.value = ReviewFormUiState.fromReview(
+                        reviewDate = targetReviewDate,
+                        review = review
+                    )
+                }
         }
     }
 }

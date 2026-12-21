@@ -150,6 +150,46 @@ class ReviewViewModelTest {
         assertEquals(0, savedReview.completedTaskSnapshot)
         assertEquals(0, savedReview.checkedHabitSnapshot)
     }
+
+    @Test
+    fun reviewFormRefreshesWhenRestoreReplacesTargetDate() = runTest {
+        val dao = ReviewViewModelFakeReviewDao()
+        val repository = ReviewRepository(dao)
+        val reviewDate = "2026-06-19"
+        dao.insertReview(
+            ReviewEntity(
+                id = 1L,
+                reviewDate = reviewDate,
+                summary = "恢复前内容",
+                problems = "恢复前问题",
+                tomorrowFocus = "恢复前重点"
+            )
+        )
+        val viewModel = ReviewViewModel(
+            reviewRepository = repository,
+            reviewDate = reviewDate
+        )
+        advanceUntilIdle()
+        assertEquals("恢复前内容", viewModel.uiState.value.summary)
+
+        dao.deleteAllReviewsForRestore()
+        dao.insertReviewsForRestoreAbort(
+            listOf(
+                ReviewEntity(
+                    id = 2L,
+                    reviewDate = reviewDate,
+                    summary = "备份中的内容",
+                    problems = "备份中的问题",
+                    tomorrowFocus = "备份中的重点"
+                )
+            )
+        )
+        advanceUntilIdle()
+
+        assertEquals("备份中的内容", viewModel.uiState.value.summary)
+        assertEquals("备份中的问题", viewModel.uiState.value.problems)
+        assertEquals("备份中的重点", viewModel.uiState.value.tomorrowFocus)
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

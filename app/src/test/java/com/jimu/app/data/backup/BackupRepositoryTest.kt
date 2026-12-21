@@ -80,6 +80,18 @@ class BackupRepositoryTest {
     }
 
     @Test
+    fun validationFailureDoesNotEnterTransaction() {
+        val fixture = BackupFixture()
+        val original = sampleBackupPayload()
+        val payload = original.copy(tasks = original.tasks.map { it.copy(title = " ") })
+
+        val result = fixture.repository.decodeAndValidate(BackupJsonCodec.encode(payload))
+
+        assertTrue(result is BackupImportPreviewResult.ValidationFailed)
+        assertEquals(0, fixture.transactionRunner.callCount)
+    }
+
+    @Test
     fun restoreReplacesAllDataAndReturnsOldTaskIds() = runBlocking {
         val fixture = BackupFixture().apply { seedOldData() }
         val ready = fixture.repository.decodeAndValidate(

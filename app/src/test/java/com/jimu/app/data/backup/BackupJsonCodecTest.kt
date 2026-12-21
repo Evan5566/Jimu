@@ -1,5 +1,6 @@
 package com.jimu.app.data.backup
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,6 +32,13 @@ class BackupJsonCodecTest {
     }
 
     @Test
+    fun emptyContentReturnsInvalidFormat() {
+        val result = BackupJsonCodec.decode("")
+
+        assertTrue(result is BackupDecodeResult.InvalidFormat)
+    }
+
+    @Test
     fun missingVersionReturnsInvalidFormat() {
         val result = BackupJsonCodec.decode("{}")
 
@@ -42,6 +50,48 @@ class BackupJsonCodecTest {
         val result = BackupJsonCodec.decode("""{"backupVersion":99}""")
 
         assertEquals(BackupDecodeResult.UnsupportedVersion(99), result)
+    }
+
+    @Test
+    fun wrongCollectionTypeReturnsInvalidFormat() {
+        val root = JSONObject(BackupJsonCodec.encode(sampleBackupPayload()))
+            .put("tasks", JSONObject())
+
+        val result = BackupJsonCodec.decode(root.toString())
+
+        assertTrue(result is BackupDecodeResult.InvalidFormat)
+    }
+
+    @Test
+    fun scalarFieldsWithWrongJsonTypesReturnInvalidFormat() {
+        val mutations = listOf<Pair<String, (JSONObject) -> Unit>>(
+            "backupVersion" to { root -> root.put("backupVersion", "1") },
+            "meta.exportedAt" to { root ->
+                root.getJSONObject("meta").put("exportedAt", "1800000000000")
+            },
+            "tasks.id" to { root ->
+                root.getJSONArray("tasks").getJSONObject(0).put("id", "1")
+            },
+            "tasks.isCompleted" to { root ->
+                root.getJSONArray("tasks").getJSONObject(0).put("isCompleted", "false")
+            },
+            "tasks.dueDate" to { root ->
+                root.getJSONArray("tasks").getJSONObject(0).put("dueDate", "100")
+            },
+            "reviews.completedTaskSnapshot" to { root ->
+                root.getJSONArray("reviews").getJSONObject(0)
+                    .put("completedTaskSnapshot", "1")
+            }
+        )
+
+        mutations.forEach { (field, mutate) ->
+            val root = JSONObject(BackupJsonCodec.encode(sampleBackupPayload()))
+            mutate(root)
+
+            val result = BackupJsonCodec.decode(root.toString())
+
+            assertTrue("$field should reject the wrong JSON type", result is BackupDecodeResult.InvalidFormat)
+        }
     }
 }
 

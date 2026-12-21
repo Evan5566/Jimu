@@ -2,13 +2,28 @@ package com.jimu.app.data.repository
 
 import com.jimu.app.data.local.dao.ReviewDao
 import com.jimu.app.data.local.entity.ReviewEntity
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 
 class ReviewRepository(
     private val reviewDao: ReviewDao
 ) {
     fun observeAllReviews(): Flow<List<ReviewEntity>> = reviewDao.observeAllReviews()
+
+    fun observeReviewByDate(reviewDate: String): Flow<ReviewEntity?> {
+        val targetDate = reviewDate.trim()
+        return reviewDao.observeAllReviews()
+            .map { reviews ->
+                reviews
+                    .filter { review ->
+                        review.reviewDate == targetDate && review.type == "daily"
+                    }
+                    .maxByOrNull { review -> review.updatedAt }
+            }
+            .distinctUntilChanged()
+    }
 
     suspend fun getReviewByDate(reviewDate: String): ReviewEntity? {
         return reviewDao.getReviewByDate(reviewDate.trim())

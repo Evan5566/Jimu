@@ -23,6 +23,16 @@ class BackupValidatorTest {
     }
 
     @Test
+    fun nonPositiveIdIsRejected() {
+        val payload = sampleBackupPayload()
+        val result = BackupValidator.validate(
+            payload.copy(tasks = payload.tasks.map { it.copy(id = 0L) })
+        )
+
+        assertTrue(result is BackupValidationResult.Invalid)
+    }
+
+    @Test
     fun orphanHabitRecordIsRejected() {
         val payload = sampleBackupPayload()
         val result = BackupValidator.validate(
@@ -73,6 +83,16 @@ class BackupValidatorTest {
         val payload = sampleBackupPayload()
         val result = BackupValidator.validate(
             payload.copy(meta = payload.meta.copy(appPackage = "example.other"))
+        )
+
+        assertTrue(result is BackupValidationResult.Invalid)
+    }
+
+    @Test
+    fun unsupportedReviewTypeIsRejected() {
+        val payload = sampleBackupPayload()
+        val result = BackupValidator.validate(
+            payload.copy(reviews = payload.reviews.map { it.copy(type = "weekly") })
         )
 
         assertTrue(result is BackupValidationResult.Invalid)

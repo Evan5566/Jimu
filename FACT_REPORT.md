@@ -2,7 +2,7 @@
 
 本文件只记录项目当前事实，方便后续 AI 或开发者快速接手。产品路线写入 `AI_PLAN.md`，执行流水写入 `DEV_LOG.md`，发布准备清单写入 `RELEASE_PLAN.md`。
 
-快照基线为 `main` 的 `0cfcf28`。分支 `codex/assistant-task-capture` 已实现 A1/A2 本地待办录入，详见[本轮方案与验收](docs/superpowers/plans/2026-12-21-assistant-task-capture.md)。
+本快照包含本地备份恢复、R9 修复和 A1/A2 本地待办录入。待办功能详见[本轮方案与验收](docs/superpowers/plans/2026-12-21-assistant-task-capture.md)。
 
 ## 1. 项目概况
 
@@ -12,6 +12,11 @@
 - 当前主模块：`app`。
 - 当前稳定分支：`main`。
 - 本轮本地备份恢复功能由 `codex/data-backup-restore-mvp` 分支开发，基线提交为 `20ff4c3`。
+
+### R9 备份恢复
+
+- 导入时严格校验 JSON 标量类型，复盘表单监听目标日期的数据变化。测试覆盖导入阻断、提醒重建、复盘刷新和 Room 全表恢复。
+- 现有备份仍由用户逐次选择文件位置。自动管理目录、备份列表、删除和重装找回未实现。
 
 ## 2. 当前功能状态
 
@@ -163,7 +168,7 @@ $env:Path="$env:JAVA_HOME\bin;$env:Path"
 .\gradlew.bat assembleDebug
 ```
 
-最近文档记录中的构建结果：
+2026-06-18 备份恢复合并前的验证记录（不覆盖后续 R9 改动）：
 
 ```text
 testDebugUnitTest --rerun-tasks: BUILD SUCCESSFUL（91 tests，0 failures）
@@ -171,6 +176,8 @@ assembleDebug --rerun-tasks: BUILD SUCCESSFUL
 assembleDebugAndroidTest --rerun-tasks: BUILD SUCCESSFUL
 connectedDebugAndroidTest --rerun-tasks: BUILD SUCCESSFUL（真机 4 tests，0 failures）
 ```
+
+2026-12-21 当前工作区使用 Java 21 完成验证。126 项 JVM 测试和 Pixel 6 模拟器（Android 14）12 项仪器测试通过，无失败或跳过。Debug 和仪器测试 APK 构建成功。仪器测试覆盖 7 项待办面板测试和 R9 六表恢复等已有用例。模拟器验证了锁屏到期通知、关闭通知、非精确调度与断网文字录入。真实手机的语音识别、后台提醒、R9 恢复和复盘刷新仍待复验。
 
 Debug APK 输出路径：
 

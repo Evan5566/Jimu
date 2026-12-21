@@ -32,7 +32,7 @@ object BackupJsonCodec {
                 return BackupDecodeResult.InvalidFormat("缺少 backupVersion")
             }
 
-            val version = root.getInt("backupVersion")
+            val version = root.strictInt("backupVersion")
             if (version != BACKUP_VERSION) {
                 return BackupDecodeResult.UnsupportedVersion(version)
             }
@@ -41,10 +41,10 @@ object BackupJsonCodec {
             val payload = AppBackupPayloadV1(
                 backupVersion = version,
                 meta = BackupMetaV1(
-                    exportedAt = metaJson.getLong("exportedAt"),
-                    appPackage = metaJson.getString("appPackage"),
-                    appVersionName = metaJson.getString("appVersionName"),
-                    appVersionCode = metaJson.getLong("appVersionCode")
+                    exportedAt = metaJson.strictLong("exportedAt"),
+                    appPackage = metaJson.strictString("appPackage"),
+                    appVersionName = metaJson.strictString("appVersionName"),
+                    appVersionCode = metaJson.strictLong("appVersionCode")
                 ),
                 tasks = root.getJSONArray("tasks").mapObjects(::taskFromJson),
                 habits = root.getJSONArray("habits").mapObjects(::habitFromJson),
@@ -109,59 +109,59 @@ object BackupJsonCodec {
         .put("updatedAt", item.updatedAt)
 
     private fun taskFromJson(json: JSONObject): TaskBackupV1 = TaskBackupV1(
-        id = json.getLong("id"),
-        title = json.getString("title"),
-        description = json.nullableString("description"),
-        dueDate = json.nullableLong("dueDate"),
-        isCompleted = json.getBoolean("isCompleted"),
-        createdAt = json.getLong("createdAt"),
-        updatedAt = json.getLong("updatedAt")
+        id = json.strictLong("id"),
+        title = json.strictString("title"),
+        description = json.strictNullableString("description"),
+        dueDate = json.strictNullableLong("dueDate"),
+        isCompleted = json.strictBoolean("isCompleted"),
+        createdAt = json.strictLong("createdAt"),
+        updatedAt = json.strictLong("updatedAt")
     )
 
     private fun habitFromJson(json: JSONObject): HabitBackupV1 = HabitBackupV1(
-        id = json.getLong("id"),
-        name = json.getString("name"),
-        description = json.nullableString("description"),
-        createdAt = json.getLong("createdAt")
+        id = json.strictLong("id"),
+        name = json.strictString("name"),
+        description = json.strictNullableString("description"),
+        createdAt = json.strictLong("createdAt")
     )
 
     private fun habitRecordFromJson(json: JSONObject): HabitRecordBackupV1 =
         HabitRecordBackupV1(
-            id = json.getLong("id"),
-            habitId = json.getLong("habitId"),
-            recordDate = json.getString("recordDate"),
-            createdAt = json.getLong("createdAt")
+            id = json.strictLong("id"),
+            habitId = json.strictLong("habitId"),
+            recordDate = json.strictString("recordDate"),
+            createdAt = json.strictLong("createdAt")
         )
 
     private fun goalFromJson(json: JSONObject): GoalBackupV1 = GoalBackupV1(
-        id = json.getLong("id"),
-        title = json.getString("title"),
-        description = json.nullableString("description"),
-        createdAt = json.getLong("createdAt"),
-        updatedAt = json.getLong("updatedAt")
+        id = json.strictLong("id"),
+        title = json.strictString("title"),
+        description = json.strictNullableString("description"),
+        createdAt = json.strictLong("createdAt"),
+        updatedAt = json.strictLong("updatedAt")
     )
 
     private fun goalStepFromJson(json: JSONObject): GoalStepBackupV1 = GoalStepBackupV1(
-        id = json.getLong("id"),
-        goalId = json.getLong("goalId"),
-        title = json.getString("title"),
-        isCompleted = json.getBoolean("isCompleted"),
-        createdAt = json.getLong("createdAt"),
-        updatedAt = json.getLong("updatedAt")
+        id = json.strictLong("id"),
+        goalId = json.strictLong("goalId"),
+        title = json.strictString("title"),
+        isCompleted = json.strictBoolean("isCompleted"),
+        createdAt = json.strictLong("createdAt"),
+        updatedAt = json.strictLong("updatedAt")
     )
 
     private fun reviewFromJson(json: JSONObject): ReviewBackupV1 = ReviewBackupV1(
-        id = json.getLong("id"),
-        reviewDate = json.getString("reviewDate"),
-        type = json.getString("type"),
-        summary = json.getString("summary"),
-        problems = json.getString("problems"),
-        tomorrowFocus = json.getString("tomorrowFocus"),
-        mood = json.nullableInt("mood"),
-        completedTaskSnapshot = json.getInt("completedTaskSnapshot"),
-        checkedHabitSnapshot = json.getInt("checkedHabitSnapshot"),
-        createdAt = json.getLong("createdAt"),
-        updatedAt = json.getLong("updatedAt")
+        id = json.strictLong("id"),
+        reviewDate = json.strictString("reviewDate"),
+        type = json.strictString("type"),
+        summary = json.strictString("summary"),
+        problems = json.strictString("problems"),
+        tomorrowFocus = json.strictString("tomorrowFocus"),
+        mood = json.strictNullableInt("mood"),
+        completedTaskSnapshot = json.strictInt("completedTaskSnapshot"),
+        checkedHabitSnapshot = json.strictInt("checkedHabitSnapshot"),
+        createdAt = json.strictLong("createdAt"),
+        updatedAt = json.strictLong("updatedAt")
     )
 }
 
@@ -184,14 +184,42 @@ private fun JSONObject.putNullable(
     value: Any?
 ): JSONObject = put(key, value ?: JSONObject.NULL)
 
-private fun JSONObject.nullableString(key: String): String? {
-    return if (isNull(key)) null else getString(key)
+private fun JSONObject.strictString(key: String): String {
+    val value = get(key)
+    require(value is String) { "$key must be a string" }
+    return value
 }
 
-private fun JSONObject.nullableLong(key: String): Long? {
-    return if (isNull(key)) null else getLong(key)
+private fun JSONObject.strictBoolean(key: String): Boolean {
+    val value = get(key)
+    require(value is Boolean) { "$key must be a boolean" }
+    return value
 }
 
-private fun JSONObject.nullableInt(key: String): Int? {
-    return if (isNull(key)) null else getInt(key)
+private fun JSONObject.strictLong(key: String): Long {
+    return when (val value = get(key)) {
+        is Byte -> value.toLong()
+        is Short -> value.toLong()
+        is Int -> value.toLong()
+        is Long -> value
+        else -> throw IllegalArgumentException("$key must be an integer")
+    }
+}
+
+private fun JSONObject.strictInt(key: String): Int {
+    val value = strictLong(key)
+    require(value in Int.MIN_VALUE..Int.MAX_VALUE) { "$key is outside the Int range" }
+    return value.toInt()
+}
+
+private fun JSONObject.strictNullableString(key: String): String? {
+    return if (isNull(key)) null else strictString(key)
+}
+
+private fun JSONObject.strictNullableLong(key: String): Long? {
+    return if (isNull(key)) null else strictLong(key)
+}
+
+private fun JSONObject.strictNullableInt(key: String): Int? {
+    return if (isNull(key)) null else strictInt(key)
 }
